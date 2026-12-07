@@ -50,7 +50,15 @@ async def search(q:str):
     try:
         async with slots: return await app.state.sources.search(q)
     except ValueError as e: raise HTTPException(422,str(e))
-    except Exception: raise HTTPException(502,'UniProt unavailable; no synthetic fallback')
+    except Exception as e:
+        import logging
+        logging.getLogger("uvicorn.error").exception(
+            "UniProt connector failed"
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="UniProt connector failed. Check backend logs."
+        ) from e
 @app.get('/api/v1/target/{ens}')
 async def target(ens:str):
     if not re.fullmatch('ENSG[0-9]{11}',ens): raise HTTPException(422,'Ensembl gene ID required')

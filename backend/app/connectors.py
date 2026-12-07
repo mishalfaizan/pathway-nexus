@@ -7,15 +7,87 @@ class Sources:
     def __init__(self, client): self.client=client
     async def get(self,url,**params):
         r=await self.client.get(url,params=params); r.raise_for_status(); return r
-    async def search(self,q):
-        if not re.fullmatch(r'[A-Za-z0-9_. -]{1,100}',q): raise ValueError('Use a symbol, accession or plain protein name')
-        term=f'(gene_exact:{q} OR accession:{q})' if ' ' not in q else f'protein_name:"{q}"'
-        r=await self.get('https://rest.uniprot.org/uniprotkb/search',query=f'{term} AND organism_id:9606',format='json',size=15,fields='accession,gene_names,protein_name,reviewed,xref_ensembl')
-        out=[]
-        for x in r.json().get('results',[]):
-            genes=x.get('genes',[]); symbol=genes[0].get('geneName',{}).get('value',x['primaryAccession']) if genes else x['primaryAccession']
-            ens=sorted({p['value'] for y in x.get('uniProtKBCrossReferences',[]) if y.get('database')=='Ensembl' for p in y.get('properties',[]) if p.get('key')=='GeneId'})
-            out.append(dict(id=x['primaryAccession'],label=symbol,ensembl=ens,reviewed=x.get('entryType','').startswith('UniProtKB reviewed'),description=x.get('proteinDescription',{}),source='UniProt',url='https://www.uniprot.org/uniprotkb/'+x['primaryAccession']))
+        async def search(self, q):
+            q = q.strip()
+
+        if not re.fullmatch(r'[A-Za-z0-9_. -]{1,100}', q):
+            raise ValueError(
+                'Use a symbol, accession or plain protein name'
+            )
+
+        accession_pattern = (
+            r'(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|'
+            r'[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})'
+        )
+
+        if re.fullmatch(accession_pattern, q.upper()):
+            term = f'(accession:{q.upper()} OR gene_exact:{q})'
+        elif ' ' in q:
+            term = f'protein_name:"{q}"'
+        else:
+            term = f'gene_exact:{q}'
+
+        url = 'https://rest.uniprot.org/uniprotkb/search'
+        query = f'({term}) AND organism_id:9606'
+
+        # Prioritise manually reviewed human proteins.
+        r = await self.get(
+            url,
+            query=f'{query} AND reviewed:true',
+            format='json',
+            size=15
+        )
+
+        results = r.json().get('results', [])
+
+        # Retrieve unreviewed records if no reviewed match exists.
+        if not results:
+            r = await self.get(
+                url,
+                query=query,
+                format='json',
+                size=15
+            )
+            results = r.json().get('results', [])
+
+        out = []
+
+        for x in results:
+            accession = x['primaryAccession']
+            genes = x.get('genes', [])
+
+            symbol = (
+                genes[0].get('geneName', {}).get(
+                    'value', accession
+                )
+                if genes else accession
+            )
+
+            ens = sorted({
+                p['value'].split('.')[0]
+                for y in x.get('uniProtKBCrossReferences', [])
+                if y.get('database') == 'Ensembl'
+                for p in y.get('properties', [])
+                if p.get('key') == 'GeneId'
+            })
+
+            out.append({
+                'id': accession,
+                'label': symbol,
+                'ensembl': ens,
+                'reviewed': x.get(
+                    'entryType', ''
+                ).startswith('UniProtKB reviewed'),
+                'description': x.get(
+                    'proteinDescription', {}
+                ),
+                'source': 'UniProt',
+                'url': (
+                    'https://www.uniprot.org/uniprotkb/'
+                    + accession
+                )
+            })
+
         return out
     async def reactome(self,accession):
         r=await self.get(f'https://reactome.org/ContentService/data/mapping/UniProt/{accession}/pathways')
