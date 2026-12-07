@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: pathway-nexus
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: OMNIPATH_RESOURCES
+        value: ""
